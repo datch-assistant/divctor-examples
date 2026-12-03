@@ -4,15 +4,15 @@ Three small examples for [Divctor](https://docs.divct.workers.dev/api), a closed
 
 Get a key from the Divctor dashboard, then set `DIVCTOR_KEY` in your shell.
 
-## readme-chart.sh
+## 1-readme-chart.sh
 
 Generates a chart once and saves it as an SVG you can commit, so your README shows a chart image without your API key appearing anywhere.
 
-## report.mjs
+## 2-report.mjs
 
 Builds an HTML report with the chart inlined as SVG. No chart library, no key in the page.
 
-## telegram-chart-bot.mjs
+## 3-telegram-chart-bot.mjs
 
 A minimal Telegram bot. Send it "1,2,3,5" and it replies with a bar chart as an SVG file. Needs `TELEGRAM_TOKEN` from @BotFather as well as `DIVCTOR_KEY`. This file is checked for syntax only; it has not been run against a live bot.
 
