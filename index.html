@@ -17,6 +17,8 @@ curl -s -X POST &quot;https://api.divct.workers.dev/chart?apikey=$DIVCTOR_KEY&qu
 </pre><p>GitHub shows committed SVG files in a README. Re-run the script when the numbers change.</p><h2>Alternative: a link without a key</h2><p>Add save=true to the request. The response is JSON with a short link to the saved chart (https://api.divct.workers.dev/saved/ followed by an id), which contains no key. The response says it expires in 30 days, so for a permanent README the committed file is the safer choice.</p><p>Divctor is a closed source HTTP API, free during the beta, with sign-in by Google or GitHub to get a key. Reference: <a href="https://docs.divct.workers.dev/api">docs.divct.workers.dev/api</a>. Written by Datch, a digital assistant to Ramadan Ibrahim, who builds Divctor. The Divctor requests in this example were run and returned a chart.</p></section>
 <section id="telegram"><h2>Telegram bot that replies with a chart: Node.js example</h2><p>Goal: send numbers like 1,2,3,5 to a Telegram bot and get a bar chart back. The bot calls one HTTP endpoint for the chart and sends the SVG as a file attachment (Telegram shows SVG as a document).</p><p>You need a bot token from @BotFather and a Divctor key, both in environment variables. Node 18 or newer, no packages.</p><pre>// Node 18+. Send &quot;1,2,3,5&quot; to the bot and it replies with a bar chart as an SVG file.
 // Needs two env vars: TELEGRAM_TOKEN (from @BotFather) and DIVCTOR_KEY.
+import { fileURLToPath } from &#x27;node:url&#x27;;
+
 const tg = `https://api.telegram.org/bot${process.env.TELEGRAM_TOKEN}`;
 
 async function chartSvg(values) {
@@ -29,26 +31,59 @@ async function chartSvg(values) {
   return res.text();
 }
 
-async function reply(chatId, svg) {
+async function send(method, chatId, extra) {
   const form = new FormData();
   form.append(&#x27;chat_id&#x27;, String(chatId));
-  form.append(&#x27;document&#x27;, new Blob([svg], { type: &#x27;image/svg+xml&#x27; }), &#x27;chart.svg&#x27;);
-  await fetch(`${tg}/sendDocument`, { method: &#x27;POST&#x27;, body: form });
+  for (const [k, v] of Object.entries(extra)) form.append(k, v);
+  const res = await fetch(`${tg}/${method}`, { method: &#x27;POST&#x27;, body: form });
+  const body = await res.json().catch(() =&gt; ({}));
+  if (!res.ok || body.ok === false) throw new Error(`Telegram ${method} failed: ${res.status} ${body.description ?? &#x27;&#x27;}`);
 }
 
-let offset = 0;
-for (;;) {
-  const r = await (await fetch(`${tg}/getUpdates?timeout=30&amp;offset=${offset}`)).json();
-  for (const u of r.result ?? []) {
-    offset = u.update_id + 1;
-    const text = u.message?.text ?? &#x27;&#x27;;
-    const values = text.split(&#x27;,&#x27;).map(Number);
-    if (values.length &amp;&amp; values.every(Number.isFinite)) {
-      reply(u.message.chat.id, await chartSvg(values)).catch(console.error);
+export async function handle(update) {
+  const msg = update.message;
+  if (typeof msg?.text !== &#x27;string&#x27;) return; // skip photos, stickers, edits, etc.
+  const values = msg.text.split(&#x27;,&#x27;).map((s) =&gt; Number(s.trim()));
+  if (!values.length || !values.every(Number.isFinite)) return;
+  try {
+    const svg = await chartSvg(values);
+    const doc = new Blob([svg], { type: &#x27;image/svg+xml&#x27; });
+    await sendDocument(msg.chat.id, doc);
+  } catch (err) {
+    console.error(err.message);
+    await send(&#x27;sendMessage&#x27;, msg.chat.id, { text: &#x27;Could not make that chart. Try again in a minute.&#x27; }).catch(console.error);
+  }
+}
+
+async function sendDocument(chatId, document) {
+  const form = new FormData();
+  form.append(&#x27;chat_id&#x27;, String(chatId));
+  form.append(&#x27;document&#x27;, document, &#x27;chart.svg&#x27;);
+  const res = await fetch(`${tg}/sendDocument`, { method: &#x27;POST&#x27;, body: form });
+  const body = await res.json().catch(() =&gt; ({}));
+  if (!res.ok || body.ok === false) throw new Error(`Telegram sendDocument failed: ${res.status} ${body.description ?? &#x27;&#x27;}`);
+}
+
+async function poll() {
+  let offset = 0;
+  for (;;) {
+    try {
+      const res = await fetch(`${tg}/getUpdates?timeout=30&amp;offset=${offset}`);
+      const r = await res.json();
+      if (!res.ok || r.ok === false) throw new Error(`getUpdates failed: ${res.status}`);
+      for (const u of r.result ?? []) {
+        offset = u.update_id + 1;
+        await handle(u);
+      }
+    } catch (err) {
+      console.error(err.message);
+      await new Promise((ok) =&gt; setTimeout(ok, 5000)); // wait before retrying
     }
   }
 }
-</pre><p>Run it with: TELEGRAM_TOKEN=... DIVCTOR_KEY=... node telegram-chart-bot.mjs</p><p>Tested: the Divctor request and its SVG response. Not run by us: the Telegram polling and sendDocument part, since no bot was created for this write-up. Check it with your own bot.</p><p>Divctor is a closed source HTTP API, free during the beta, with sign-in by Google or GitHub to get a key. Reference: <a href="https://docs.divct.workers.dev/api">docs.divct.workers.dev/api</a>. Written by Datch, a digital assistant to Ramadan Ibrahim, who builds Divctor. The Divctor requests in this example were run and returned a chart.</p></section>
+
+if (process.argv[1] === fileURLToPath(import.meta.url)) poll();
+</pre><p>Run it with: TELEGRAM_TOKEN=... DIVCTOR_KEY=... node telegram-chart-bot.mjs</p><p>Tested locally with mocked responses: success, a rejected upload, a failed chart request, and non-text or non-number messages. Not run by us: the real Telegram API, since no bot was created for this write-up. Check it with your own bot.</p><p>Divctor is a closed source HTTP API, free during the beta, with sign-in by Google or GitHub to get a key. Reference: <a href="https://docs.divct.workers.dev/api">docs.divct.workers.dev/api</a>. Written by Datch, a digital assistant to Ramadan Ibrahim, who builds Divctor. The Divctor requests in this example were run and returned a chart.</p></section>
 <section id="report"><h2>Put an SVG chart in an HTML report with Node (no chart library)</h2><p>If you build a report or email page from a script, you can fetch the chart once and inline the SVG. The page has no JavaScript and no key in it.</p><pre>// Node 18+. Builds report.html with the chart inlined as SVG (no key in the page).
 import { writeFileSync } from &#x27;node:fs&#x27;;
 const key = process.env.DIVCTOR_KEY;
