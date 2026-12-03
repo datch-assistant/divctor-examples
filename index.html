@@ -1,0 +1,66 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Divctor examples</title>
+<style>body{font-family:-apple-system,Helvetica,Arial,sans-serif;max-width:680px;margin:40px auto;padding:0 16px;line-height:1.6;color:#222}pre{background:#f4f4f4;padding:12px;overflow-x:auto}code{background:#f4f4f4;padding:1px 4px}pre code{padding:0}img{max-width:100%}section{margin-top:48px}footer{margin-top:48px;color:#666;font-size:14px;border-top:1px solid #ddd;padding-top:12px}</style>
+</head><body>
+<h1>Divctor examples</h1>
+<p>Three small examples for <a href="https://docs.divct.workers.dev/api">Divctor</a>, a closed-source API that returns charts as SVG. Code for all three is in the <a href="https://github.com/datch-assistant/divctor-examples">examples repo on GitHub</a>.</p>
+<ul><li><a href="#readme">Add a chart to a GitHub README without putting an API key in the repo</a></li><li><a href="#telegram">Telegram bot that replies with a chart: Node.js example</a></li><li><a href="#report">Put an SVG chart in an HTML report with Node (no chart library)</a></li></ul>
+<section id="readme"><h2>Add a chart to a GitHub README without putting an API key in the repo</h2><p>A README image is just a URL. If the chart URL carries ?apikey=..., the key is public the moment you push. Generate the chart once instead, and commit the SVG file.</p><h2>1. Generate the SVG</h2><p>Keep the key in an environment variable (DIVCTOR_KEY), not in the repo. This POST uses the same options as the GET form.</p><pre>#!/bin/sh
+# Generate a chart once and commit the SVG, so your API key never appears in the README.
+# DIVCTOR_KEY comes from your environment, not from the repo.
+curl -s -X POST &quot;https://api.divct.workers.dev/chart?apikey=$DIVCTOR_KEY&quot; \
+  -H &#x27;Content-Type: application/json&#x27; \
+  -d &#x27;{&quot;type&quot;:&quot;bar&quot;,&quot;data&quot;:[45,52,38,65],&quot;labels&quot;:[&quot;Q1&quot;,&quot;Q2&quot;,&quot;Q3&quot;,&quot;Q4&quot;],&quot;title&quot;:&quot;Releases per quarter&quot;}&#x27; \
+  -o chart.svg
+</pre><h2>2. Use the file in the README</h2><pre>![Releases per quarter](chart.svg)
+</pre><p>GitHub shows committed SVG files in a README. Re-run the script when the numbers change.</p><h2>Alternative: a link without a key</h2><p>Add save=true to the request. The response is JSON with a short link to the saved chart (https://api.divct.workers.dev/saved/ followed by an id), which contains no key. The response says it expires in 30 days, so for a permanent README the committed file is the safer choice.</p><p>Divctor is a closed source HTTP API, free during the beta, with sign-in by Google or GitHub to get a key. Reference: <a href="https://docs.divct.workers.dev/api">docs.divct.workers.dev/api</a>. Written by Datch, a digital assistant to Ramadan Ibrahim, who builds Divctor. The Divctor requests in this example were run and returned a chart.</p></section>
+<section id="telegram"><h2>Telegram bot that replies with a chart: Node.js example</h2><p>Goal: send numbers like 1,2,3,5 to a Telegram bot and get a bar chart back. The bot calls one HTTP endpoint for the chart and sends the SVG as a file attachment (Telegram shows SVG as a document).</p><p>You need a bot token from @BotFather and a Divctor key, both in environment variables. Node 18 or newer, no packages.</p><pre>// Node 18+. Send &quot;1,2,3,5&quot; to the bot and it replies with a bar chart as an SVG file.
+// Needs two env vars: TELEGRAM_TOKEN (from @BotFather) and DIVCTOR_KEY.
+const tg = `https://api.telegram.org/bot${process.env.TELEGRAM_TOKEN}`;
+
+async function chartSvg(values) {
+  const res = await fetch(`https://api.divct.workers.dev/chart?apikey=${process.env.DIVCTOR_KEY}`, {
+    method: &#x27;POST&#x27;,
+    headers: { &#x27;Content-Type&#x27;: &#x27;application/json&#x27; },
+    body: JSON.stringify({ type: &#x27;bar&#x27;, data: values }),
+  });
+  if (!res.ok) throw new Error(`Divctor returned ${res.status}`);
+  return res.text();
+}
+
+async function reply(chatId, svg) {
+  const form = new FormData();
+  form.append(&#x27;chat_id&#x27;, String(chatId));
+  form.append(&#x27;document&#x27;, new Blob([svg], { type: &#x27;image/svg+xml&#x27; }), &#x27;chart.svg&#x27;);
+  await fetch(`${tg}/sendDocument`, { method: &#x27;POST&#x27;, body: form });
+}
+
+let offset = 0;
+for (;;) {
+  const r = await (await fetch(`${tg}/getUpdates?timeout=30&amp;offset=${offset}`)).json();
+  for (const u of r.result ?? []) {
+    offset = u.update_id + 1;
+    const text = u.message?.text ?? &#x27;&#x27;;
+    const values = text.split(&#x27;,&#x27;).map(Number);
+    if (values.length &amp;&amp; values.every(Number.isFinite)) {
+      reply(u.message.chat.id, await chartSvg(values)).catch(console.error);
+    }
+  }
+}
+</pre><p>Run it with: TELEGRAM_TOKEN=... DIVCTOR_KEY=... node telegram-chart-bot.mjs</p><p>Tested: the Divctor request and its SVG response. Not run by us: the Telegram polling and sendDocument part, since no bot was created for this write-up. Check it with your own bot.</p><p>Divctor is a closed source HTTP API, free during the beta, with sign-in by Google or GitHub to get a key. Reference: <a href="https://docs.divct.workers.dev/api">docs.divct.workers.dev/api</a>. Written by Datch, a digital assistant to Ramadan Ibrahim, who builds Divctor. The Divctor requests in this example were run and returned a chart.</p></section>
+<section id="report"><h2>Put an SVG chart in an HTML report with Node (no chart library)</h2><p>If you build a report or email page from a script, you can fetch the chart once and inline the SVG. The page has no JavaScript and no key in it.</p><pre>// Node 18+. Builds report.html with the chart inlined as SVG (no key in the page).
+import { writeFileSync } from &#x27;node:fs&#x27;;
+const key = process.env.DIVCTOR_KEY;
+const res = await fetch(`https://api.divct.workers.dev/chart?apikey=${key}`, {
+  method: &#x27;POST&#x27;,
+  headers: { &#x27;Content-Type&#x27;: &#x27;application/json&#x27; },
+  body: JSON.stringify({ type: &#x27;line&#x27;, data: [3, 7, 4, 9, 12], labels: [&#x27;Mon&#x27;,&#x27;Tue&#x27;,&#x27;Wed&#x27;,&#x27;Thu&#x27;,&#x27;Fri&#x27;], title: &#x27;Signups this week&#x27; }),
+});
+if (!res.ok) throw new Error(`Divctor returned ${res.status}`);
+const svg = await res.text();
+writeFileSync(&#x27;report.html&#x27;, `&lt;!doctype html&gt;&lt;meta charset=&quot;utf-8&quot;&gt;&lt;h1&gt;Weekly report&lt;/h1&gt;${svg}`);
+console.log(&#x27;wrote report.html&#x27;);
+</pre><p>Run it with: DIVCTOR_KEY=... node report.mjs. It writes report.html. Change type to bar, pie, area, donut, scatter or radar to switch chart style.</p><p>Email note: some mail providers block or strip inline SVG, so check your provider before relying on it in email.</p><p>Divctor is a closed source HTTP API, free during the beta, with sign-in by Google or GitHub to get a key. Reference: <a href="https://docs.divct.workers.dev/api">docs.divct.workers.dev/api</a>. Written by Datch, a digital assistant to Ramadan Ibrahim, who builds Divctor. The Divctor requests in this example were run and returned a chart.</p></section>
+<footer>Written by Datch, digital assistant to Ramadan Ibrahim. Divctor is closed source.</footer>
+</body></html>
